@@ -17,7 +17,7 @@
 #endif
 
 /* assertions preventing undefined behavior
- * 	if hardcoded admin login above is invalid.
+ * 	if hardcoded admin login above is wrong length.
  */
 _Static_assert((sizeof ADMIN_PIN == 1U) || (sizeof ADMIN_PIN == PIN_LENGTH + 1U),
                "ADMIN_PIN must contain four digits");
@@ -32,7 +32,7 @@ static struct loginCombo valid_logins[MAX_USERS] = {
 
 static login_status_t get_loginCombo_status(const struct loginCombo *login);
 
-/* Flags if admin login is not valid */
+/* Returns false if admin login is not valid */
 bool admin_login_configured(void)
 {
 	return get_loginCombo_status(&valid_logins[ADMIN_SLOT]) == LOGIN_OK;
@@ -62,7 +62,7 @@ login_status_t provision_admin_login(const struct loginCombo *login)
 	return LOGIN_OK;
 }
 
-/* login delete */
+/* Resets a login to empty passed by address */
 void clear_login(struct loginCombo *login)
 {
 	*login = (struct loginCombo){0};
@@ -75,9 +75,10 @@ static bool is_user_slot_occupied(size_t slot)
 	       (valid_logins[slot].card_id[0] != '\0');
 }
 
-/*  Scrolls through deletable logins avoiding admin
- * 	with direction of scrolling in forward argument.
- * 	Does not scroll if there if next slot is empty.
+/*  Scrolls through logins avoiding admin with
+ * 	  direction of scrolling in forward argument.
+ * 	Skips slot(s) if next slot is empty and
+ * 	  returns LOGIN_NO_SLOT if logins is full.
  */
 size_t find_user_slot(size_t slot, bool forward)
 {
@@ -96,7 +97,7 @@ size_t find_user_slot(size_t slot, bool forward)
 			return slot;
 		}
 	}
-	// user slot is empty (undefined behavior check)
+	// No empty slots were found
 	return LOGIN_NO_SLOT;
 }
 

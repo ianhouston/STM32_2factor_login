@@ -18,7 +18,7 @@
 #define MAX_USERS 16U
 #define ADMIN_SLOT 0U
 
-/* placeholder for full login table */
+/* placeholder error value of full or empty table */
 #define LOGIN_NO_SLOT MAX_USERS
 
 struct loginCombo

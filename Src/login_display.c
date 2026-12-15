@@ -38,7 +38,7 @@ void login_display_screen(const char *first_line, const char *second_line)
 
 /* Updates LCD display for the 4 modes requiring login input
  * 1. startup admin login creation
- * 2. recording valid user logins (DEFAULT)
+ * 2. user logins to send to CH9328 (DEFAULT)
  * 3. admin authentification into admin control
  * 4. admin adding logins
  * */
@@ -49,7 +49,7 @@ void login_display_prompt(login_display_mode_t mode, const char *pin, size_t pin
 	char mode_line[] = "Login P:-- C:--";
 	char pin_line[PIN_FIELD_COLUMN + PIN_LENGTH + 1U];
 
-	// default mode is LOGIN_DISPLAY_USER recording valid logins
+	// default is LOGIN_DISPLAY_USER for user logins to send to CH9328
 	// startup admin login creation
 	if (mode == LOGIN_DISPLAY_ADMIN_SETUP)
 	{
@@ -111,7 +111,7 @@ void login_display_slot_digits(char *digits, size_t slot)
 /* Alternative login delete screen for admins */
 void login_display_delete_prompt(size_t slot, bool confirming)
 {
-	// Check if slots are full
+	// Check if no non-admin users exist
 	if (slot == LOGIN_NO_SLOT)
 	{
 		login_display_screen("No users", "*Exit");

@@ -5,7 +5,7 @@
 #include "uart.h"
 #include "mfrc522.h"
 #include "ch9328.h"
-#include "delay.h" //NOT USED IN MAIN.C!
+#include "delay.h"
 #include "keypad.h"
 #include "login_display.h"
 #include "login_store.h"
@@ -21,7 +21,7 @@
 #define LOGIN_TIMER_CLOCK_HZ 16000000U
 #define MILLISECONDS_PER_SECOND 1000U
 
-/* Assertion to avoid undefined behavior from incompatible card hex lengths */
+// ensure the card ID field fits two hex digits per RFID byte
 _Static_assert(CARD_ID_HEX_LENGTH == 2U * CARD_ID_LEN,
                "Stored card ID must fit the MFRC522 response");
 
@@ -37,23 +37,23 @@ typedef enum
 	SHOW_RESULT
 } user_mode_t;
 
-// Holds RFID SPI communication data
+// buffer for SPI exchanges with the RFID reader
 static uint8_t rfid_exchange_buffer[MFRC522_MAX_LEN];
-// Holds current login yet to be processsed
+// credentials for the current login attempt
 static struct loginCombo currLogin;
-// Current mode of operation
+// current mode of operation
 static user_mode_t userMode = USER_READ;
-// Number of pins entered during login
+// number of PIN digits entered
 static size_t pin_digits_entered;
-// Current time tracked for timeout
+// time of the first PIN digit or card scan
 static uint32_t attempt_started_ms;
-// Current time tracked for full pin display delay
+// time the full PIN first appeared on the LCD
 static uint32_t pin_completed_ms;
-// Flag to hold PIN on display for PIN_COMPLETION_DELAY_MS 0.5s
+// keep the full PIN visible during the display hold
 static bool pin_hold_active;
-// Tracking time within a mode like show_result
+// time of the last admin activity or the start of the result display
 static uint32_t mode_activity_ms;
-// Holds a selected slot while iterating through valid_logins
+// user slot selected for deletion
 static size_t selected_slot = LOGIN_NO_SLOT;
 
 static void init_login_clock(void);
@@ -64,27 +64,28 @@ static void poll_admin_menu(void);
 static status_t poll_rfid(void);
 static inline void get_array_hex(const uint8_t *array, char *buffer, size_t length);
 
+/* Initialize the peripherals and run the login state machine. */
 int main(void)
 {
-	// setup PB8 and PB9 for I2C and initialize the LCD
+	// set up PB8 and PB9 for I2C and initialize the LCD
 	i2c_init();
 	lcd_init();
 	lcd_clear();
-	// Enable floating point units for MCU
+	// enable the floating-point unit
 	fpu_enable();
-	// Enable uart for CH9328
+	// enable UART for the CH9328
 	uart_init();
 #if (ENABLE_CH9328_DEBUG == true)
 	debug_ch9328_init();
 #endif
-	// Start RFID reader with necessary delay
+	// initialize the RFID reader and allow it to settle
 	mfrc522_init();
 	delay(100U);
-	// Start keypad
+	// initialize the keypad
 	keypad_init();
-	// Start TIM2 to use for login timeout and delays
+	// start TIM2 for login timeouts and display timing
 	init_login_clock();
-	// Check if admin login configured
+	// choose the initial prompt based on the admin credentials
 	show_initial_prompt();
 
 	for (;;)
@@ -94,29 +95,29 @@ int main(void)
 #endif
 		switch (userMode)
 		{
-			// Modes requiring logins
+			// modes that collect a PIN and card
 			case USER_READ:
 			case ADMIN_SETUP:
 			case ADMIN_AUTH:
 			case ADMIN_WRITE:
 				poll_login_inputs();
 				break;
-			// Admin modes not requiring logins
+			// admin menus that use only the keypad
 			case ADMIN_MENU:
 			case ADMIN_DEL:
 			case ADMIN_DEL_CONFIRM:
 				poll_admin_menu();
 				break;
-			// Shows result of login attempt
+			// display the result
 			case SHOW_RESULT:
-				// Check if result showed for 1.2s yet
+				// wait for the result display interval to elapse
 				if ((TIM2->CNT - mode_activity_ms) >= RESULT_DISPLAY_MS)
 				{
 					// return to login prompt after showing result
 					show_initial_prompt();
 				}
 				break;
-			// Reverts to admin login check to USER_READ in undefined behavior
+			// handle an unexpected mode
 			default:
 				show_initial_prompt();
 				break;
@@ -124,31 +125,32 @@ int main(void)
 	}
 }
 
-/* use TIM2 for elapsed time while delay() uses SysTick.
- * This makes parallel actions in login possible unlike delay().
- */
+/* Configure TIM2 for nonblocking login timing while delay() uses SysTick. */
 static void init_login_clock(void)
 {
+	// enable TIM2 and read back the clock register before accessing the timer
 	RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
 	(void)RCC->APB1ENR;
+
+	// stop the counter and configure a 1 ms tick over the full 32-bit range
 	TIM2->CR1 = 0U;
 	TIM2->PSC = (LOGIN_TIMER_CLOCK_HZ / MILLISECONDS_PER_SECOND) - 1U;
 	TIM2->ARR = UINT32_MAX;
+
+	// load the prescaler immediately, clear the update flag, then start counting
 	TIM2->EGR = TIM_EGR_UG;
 	TIM2->SR = 0U;
 	TIM2->CR1 = TIM_CR1_CEN;
 }
 
-/* swaps between default user login and admin config at startup
- * 	depending on if admin login was hardcoded or not.
- */
+/* Show admin setup or the login prompt based on the credentials in slot 0. */
 static void show_initial_prompt(void)
 {
 	userMode = admin_login_configured() ? USER_READ : ADMIN_SETUP;
 	show_login_prompt();
 }
 
-/* swaps between login display types depending on user mode */
+/* Display the PIN and card status for the active mode. */
 static void show_login_prompt(void)
 {
 	login_display_mode_t mode = LOGIN_DISPLAY_USER;
@@ -171,7 +173,7 @@ static void show_login_prompt(void)
 	                     pin_hold_active, currLogin.card_id[0] != '\0');
 }
 
-/* Resets login after timeout or completed login process */
+/* Clear the current credentials and reset PIN entry. */
 static void reset_attempt(void)
 {
 	clear_login(&currLogin);
@@ -179,7 +181,7 @@ static void reset_attempt(void)
 	pin_hold_active = false;
 }
 
-/* Shows the result of a login attempt on LCD for 1.2s and resets login */
+/* Reset the attempt and display the result for 1.2 seconds. */
 static void show_result(const char *first_line, const char *second_line)
 {
 	// prepare for new login attempt
@@ -191,7 +193,7 @@ static void show_result(const char *first_line, const char *second_line)
 	mode_activity_ms = TIM2->CNT;
 }
 
-/* Formats CH9328 output with user slot detail */
+/* Send the user slot and login confirmation through the CH9328. */
 static void send_confirmation_ch9328(size_t slot)
 {
 	// make template buffer for CH9328 output
@@ -209,15 +211,12 @@ static void send_confirmation_ch9328(size_t slot)
 	ch9328_printstr(message);
 }
 
-/* Special menus for admin NOT requiring login input
- * 1. choose whether to add or delete login
- * 2. choose to a login to delete
- * 3. confirm login deletion for safety
- */
+/* Handle admin menu choices, user selection, and deletion confirmation. */
 static void poll_admin_menu(void)
 {
-	// parse keypad input and reset timeout timer
+	// parse keypad input
 	const char key = keypad_poll();
+	// hold current time for timing checks
 	const uint32_t now = TIM2->CNT;
 
 	// checks for timeout or exit
@@ -257,7 +256,7 @@ static void poll_admin_menu(void)
 	// prompts admin for which login to delete
 	else if (userMode == ADMIN_DEL)
 	{
-		if (selected_slot == LOGIN_NO_SLOT) // empty slot
+		if (selected_slot == LOGIN_NO_SLOT) // no users available for deletion
 		{
 			return;
 		}
@@ -266,7 +265,7 @@ static void poll_admin_menu(void)
 			selected_slot = find_user_slot(selected_slot, key == '8');
 			login_display_delete_prompt(selected_slot, false);
 		}
-		else if (key == '#') //select login
+		else if (key == '#') // select login
 		{
 			userMode = ADMIN_DEL_CONFIRM;
 			login_display_delete_prompt(selected_slot, true);
@@ -281,17 +280,14 @@ static void poll_admin_menu(void)
 			login_display_slot_digits(&detail[sizeof "Slot " - 1U], selected_slot);
 			show_result("User deleted", detail);
 		}
-		else // failed to find occupied login slot (undefined behavior check)
+		else // selected slot unavailable
 		{
 			show_result("Slot unavailable", "");
 		}
 	}
 }
 
-/* Checks a login attempt for validity,
- * 	shows result on LCD and/or CH9328,
- * 	and changes mode for admin auth.
- */
+/* Validate or store the completed credentials and handle the result. */
 static void submit_login(void)
 {
 	// initialization of admin login credentials
@@ -302,7 +298,7 @@ static void submit_login(void)
 		{
 			show_result("Admin saved", "Slot 00");
 		}
-		else // admin login is not a valid login. failure
+		else // admin login setup failure
 		{
 			show_result("Setup failed", login_display_error_text(status));
 		}
@@ -322,7 +318,7 @@ static void submit_login(void)
 		{
 			title = "Add failed";
 		}
-		else if (userMode == ADMIN_AUTH) // failed admin authentification
+		else if (userMode == ADMIN_AUTH) // failed admin authentication
 		{
 			title = "Admin auth fail";
 		}
@@ -331,7 +327,7 @@ static void submit_login(void)
 		return;
 	}
 
-	// successful admin authentification
+	// verify that the credentials belong to the admin
 	if (userMode == ADMIN_AUTH)
 	{
 		if (currReport.slot == ADMIN_SLOT) // change to admin menu
@@ -341,7 +337,7 @@ static void submit_login(void)
 			login_display_screen("Admin menu *Exit", "1 Add  2 Delete");
 			mode_activity_ms = TIM2->CNT;
 		}
-		else // valid login as user, NOT admin
+		else // valid credentials for a regular user
 		{
 			show_result("Admin required", "Use admin card");
 		}
@@ -362,10 +358,7 @@ static void submit_login(void)
 	}
 }
 
-/* Returns true if timeout has occurred
- * Returns false if login activity detected
- * If true, it will reset login in show_result
- */
+/* Return true if the attempt timed out and was cleared. */
 static bool expire_attempt(void)
 {
 	const bool card_ready = (currLogin.card_id[0] != '\0');
@@ -395,18 +388,15 @@ static bool expire_attempt(void)
 	return true;
 }
 
-/* Menus for requiring login input
- * 1. anyone logging in normally
- * 2. admin authenticating into admin menu
- */
+/* Collect the PIN and card in either order for login, admin access, or enrollment. */
 static void poll_login_inputs(void)
 {
-	// checks if completed pin is still in 0.5s display hold
+	// remember whether the full PIN was visible at the start of this poll
 	const bool was_holding_pin = pin_hold_active;
-	// flag to change display upon completing RFID or PIN
+	// track whether the LCD needs a refresh
 	bool display_changed = false;
 
-	// timeout exits poll login attempt to reset login
+	// stop polling if the attempt has expired
 	if (expire_attempt())
 	{
 		return;
@@ -430,7 +420,7 @@ static void poll_login_inputs(void)
 			show_result("Cancelled", "");
 			return;
 		}
-		// enters admin authentification if admin mode chosen
+		// enters admin authentication if admin mode chosen
 		if ((key == '#') && (userMode == USER_READ) && empty)
 		{
 			userMode = ADMIN_AUTH;
@@ -441,7 +431,7 @@ static void poll_login_inputs(void)
 		// checks for digit input for PIN
 		if ((key >= '0') && (key <= '9'))
 		{
-			// starts timeout clock recording start time
+			// start the timeout only on the first input
 			const uint32_t now = TIM2->CNT;
 			if (empty)
 			{
@@ -474,12 +464,12 @@ static void poll_login_inputs(void)
 		// parse successful scan
 		if (status == MI_OK)
 		{
-			// restart timeout timer
+			// start the timeout only on the first input
 			if (pin_digits_entered == 0U)
 			{
 				attempt_started_ms = TIM2->CNT;
 			}
-			// get scan RFID in currLogin
+			// store the card ID as uppercase hex
 			get_array_hex(rfid_exchange_buffer, currLogin.card_id, CARD_ID_LEN);
 			// flag to show RFID completed
 			display_changed = true;
@@ -494,7 +484,7 @@ static void poll_login_inputs(void)
 		display_changed = true;
 	}
 
-	// submits a successful 2FA login
+	// check a complete 2FA login attempt
 	if ((pin_digits_entered == PIN_LENGTH) && (currLogin.card_id[0] != '\0') && !pin_hold_active)
 	{
 		submit_login();
@@ -504,7 +494,7 @@ static void poll_login_inputs(void)
 	{
 		// refresh LCD display with new input
 		show_login_prompt();
-		// progresses through 0.5s full PIN display hold
+		// start the hold after the full PIN appears on the LCD
 		if (pin_hold_active && !was_holding_pin)
 		{
 			pin_completed_ms = TIM2->CNT;
@@ -512,7 +502,7 @@ static void poll_login_inputs(void)
 	}
 }
 
-/* Check for RFID scan */
+/* Request a card and read its ID into the RFID exchange buffer. */
 static status_t poll_rfid(void)
 {
 	// probe RFID for scan input
@@ -525,7 +515,7 @@ static status_t poll_rfid(void)
 	return status;
 }
 
-/* Convert RFID raw array into char buffer */
+/* Convert the input bytes to a null-terminated uppercase hexadecimal string. */
 static inline void get_array_hex(const uint8_t *array, char *buffer, size_t length)
 {
 	// hex lookup table
