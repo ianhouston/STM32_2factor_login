@@ -134,7 +134,7 @@ void login_display_delete_prompt(size_t slot, bool confirming)
 	}
 }
 
-/* Refactored function for getting error description from status */
+/* Getting error description from status */
 const char *login_display_error_text(login_status_t status)
 {
 	switch (status)
