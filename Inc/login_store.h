@@ -13,8 +13,12 @@
 
 #define PIN_LENGTH 4U
 #define CARD_ID_HEX_LENGTH 10U
+
+/*** ONLY SUPPORTS UP TO 99 USERS! ***/
 #define MAX_USERS 16U
 #define ADMIN_SLOT 0U
+
+/* placeholder for full login table */
 #define LOGIN_NO_SLOT MAX_USERS
 
 struct loginCombo
@@ -23,6 +27,7 @@ struct loginCombo
 	char card_id[CARD_ID_HEX_LENGTH + 1U];
 };
 
+/* login status/error type */
 typedef enum
 {
 	LOGIN_OK,
@@ -34,6 +39,7 @@ typedef enum
 	LOGIN_ADMIN_ALREADY_SET
 } login_status_t;
 
+/* targets status reports for specific logins */
 typedef struct
 {
 	login_status_t status;
@@ -43,12 +49,9 @@ typedef struct
 login_report_t check_login(const struct loginCombo *login);
 login_report_t write_login(const struct loginCombo *login);
 void clear_login(struct loginCombo *login);
-/* delete an occupied user slot while protecting the admin record */
 bool delete_login(size_t slot);
 bool admin_login_configured(void);
 login_status_t provision_admin_login(const struct loginCombo *login);
-
-/* find the next or previous occupied user slot, wrapping through the table */
 size_t find_user_slot(size_t slot, bool forward);
 
 #endif /* LOGIN_STORE_H_ */

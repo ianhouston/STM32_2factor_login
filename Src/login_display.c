@@ -9,11 +9,13 @@
 #include "LiquidCrystal_PCF8574.h"
 #include <string.h>
 
-#define LCD_COLUMNS 16U
+
 #define PIN_FIELD_COLUMN 6U
+#define LCD_COLUMNS 16U
 
 _Static_assert(MAX_USERS <= 100U, "Login messages support two-digit slots");
 
+/* Overwrites LCD row with new text */
 static void write_lcd_line(int row, const char *text)
 {
 	char line[LCD_COLUMNS + 1U];
@@ -27,18 +29,28 @@ static void write_lcd_line(int row, const char *text)
 	lcd_send_string(line);
 }
 
+/* Wrapper function for writing to both LCD rows */
 void login_display_screen(const char *first_line, const char *second_line)
 {
 	write_lcd_line(0, first_line);
 	write_lcd_line(1, second_line);
 }
 
+/* Updates LCD display for the 4 modes requiring login input
+ * 1. startup admin login creation
+ * 2. recording valid user logins (DEFAULT)
+ * 3. admin authentification into admin control
+ * 4. admin adding logins
+ * */
 void login_display_prompt(login_display_mode_t mode, const char *pin, size_t pin_length,
                           bool show_full_pin, bool card_ready)
 {
+	// templates for row 1 and 2
 	char mode_line[] = "Login P:-- C:--";
 	char pin_line[PIN_FIELD_COLUMN + PIN_LENGTH + 1U];
 
+	// default mode is LOGIN_DISPLAY_USER recording valid logins
+	// startup admin login creation
 	if (mode == LOGIN_DISPLAY_ADMIN_SETUP)
 	{
 		if ((pin_length == 0U) && !card_ready)
@@ -48,23 +60,29 @@ void login_display_prompt(login_display_mode_t mode, const char *pin, size_t pin
 		}
 		memcpy(mode_line, "Setup", sizeof "Setup" - 1U);
 	}
+	// admin authentification into admin control
 	else if (mode == LOGIN_DISPLAY_ADMIN_AUTH)
 	{
 		memcpy(mode_line, "Admin", sizeof "Admin" - 1U);
 	}
+	// admin adding logins
 	else if (mode == LOGIN_DISPLAY_ADD)
 	{
 		memcpy(mode_line, "Add  ", sizeof "Add  " - 1U);
 	}
+
+	// updates mode line showing PIN is entered
 	if (pin_length == PIN_LENGTH)
 	{
 		memcpy(&mode_line[sizeof "Login P:" - 1U], "OK", sizeof "OK" - 1U);
 	}
+	// updates mode line showing card is scanned
 	if (card_ready)
 	{
 		memcpy(&mode_line[sizeof "Login P:-- C:" - 1U], "OK", sizeof "OK" - 1U);
 	}
 
+	// writing current PIN entry to second row (pin_line)
 	memset(pin_line, ' ', PIN_FIELD_COLUMN);
 	memset(&pin_line[PIN_FIELD_COLUMN], '*', PIN_LENGTH);
 	if ((pin_length <= PIN_LENGTH) && ((pin_length < PIN_LENGTH) || show_full_pin))
@@ -74,27 +92,37 @@ void login_display_prompt(login_display_mode_t mode, const char *pin, size_t pin
 	}
 	pin_line[PIN_FIELD_COLUMN + PIN_LENGTH] = '\0';
 
+	// check if default mode
 	const bool idle = (mode == LOGIN_DISPLAY_USER) && (pin_length == 0U) && !card_ready;
+	// send update to LCD screen
 	login_display_screen(idle ? "Login     #Admin" : mode_line, pin_line);
 }
 
+/* convert login slot integer to 2 characters
+ * 	and appends them directly to target buffer
+ * 	for printing to LCD or CH9328.
+ */
 void login_display_slot_digits(char *digits, size_t slot)
 {
 	digits[0] = (char)('0' + (int)(slot / 10U));
 	digits[1] = (char)('0' + (int)(slot % 10U));
 }
 
+/* Alternative login delete screen for admins */
 void login_display_delete_prompt(size_t slot, bool confirming)
 {
+	// Check if slots are full
 	if (slot == LOGIN_NO_SLOT)
 	{
 		login_display_screen("No users", "*Exit");
 		return;
 	}
 
+	// prepare buffer with correct slot for LCD display
 	char title[] = "Delete slot 00?";
 	login_display_slot_digits(&title[sizeof "Delete slot " - 1U], slot);
 
+	// both prompts to choose and confirm deletion
 	if (confirming)
 	{
 		login_display_screen(title, "#Yes      *Exit");
@@ -106,6 +134,7 @@ void login_display_delete_prompt(size_t slot, bool confirming)
 	}
 }
 
+/* Refactored function for getting error description from status */
 const char *login_display_error_text(login_status_t status)
 {
 	switch (status)

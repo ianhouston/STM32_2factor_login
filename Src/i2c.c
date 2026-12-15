@@ -1,5 +1,5 @@
+#include <stdio.h>
 #include "i2c.h"
-#include "stdio.h"
 #include "delay.h"
 
 #define PERIPHERAL_CLK_FREQ 16U

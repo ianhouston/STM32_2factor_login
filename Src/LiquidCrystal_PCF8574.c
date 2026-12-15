@@ -1,5 +1,5 @@
+#include <stdint.h>
 #include "LiquidCrystal_PCF8574.h"
-#include "stdint.h"
 #include "i2c.h"
 extern void delay(int ms);
 #define SLAVE_ADDRESS_LCD (0x27) // Slave address for this I2C adaptor
